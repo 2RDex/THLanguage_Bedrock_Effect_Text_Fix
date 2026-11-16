@@ -2,26 +2,26 @@
   "schema_version": 1,
   "upstream_repository": "MineGarp/THLanguage_Bedrock",
   "upstream_branch": "main",
-  "upstream_commit": "52fbf53e1f12e87104344ed7ff594d82abfa742e",
-  "upstream_commit_url": "https://github.com/MineGarp/THLanguage_Bedrock/commit/52fbf53e1f12e87104344ed7ff594d82abfa742e",
-  "upstream_commit_message": "Merge pull request #32 from MineGarp/26.60",
-  "upstream_commit_date": "2026-10-27T15:58:16Z",
+  "upstream_commit": "a54e923eded6e7b4bc03c0ee8295b9fe127b882d",
+  "upstream_commit_url": "https://github.com/MineGarp/THLanguage_Bedrock/commit/a54e923eded6e7b4bc03c0ee8295b9fe127b882d",
+  "upstream_commit_message": "Merge pull request #34 from NotSus555/main-update",
+  "upstream_commit_date": "2026-11-16T09:04:39Z",
   "upstream_version": [
     1,
     2,
     7
   ],
-  "upstream_pack_sha256": "54c8ca55638f1ef3c19051fd11f2c3ade0ace4cc11621151963627a41b32f80c",
-  "upstream_pack_git_tree_sha256": "eb0fe608e86204fbfff9752c746801e6b3d36a5bcfeed24e97dcc39681726829",
+  "upstream_pack_sha256": "175d56396fe158cfc259ac2c6ad32ae2639962c5cd6cb33046ae1b03f4c01572",
+  "upstream_pack_git_tree_sha256": "cd05383d77a7a985ec2f5b98dc0d26ec0dfbdfa65fbaace2e3ea4a91d6bc83ed",
   "mapping_sha256": "b30666d8dfc72101fdda698f3817058b6034a184695eb3fc290f566bf496a492",
   "build_logic_sha256": "1003a32167ba2f759d67c57afa1e931e32e2d908c471ce033cf866c8ee361004",
-  "last_checked_utc": "2026-10-31T20:44:32+00:00",
+  "last_checked_utc": "2026-11-16T13:09:38+00:00",
   "custom_version": [
     1,
     2,
     7
   ],
-  "last_release_tag": "effect-text-fix-v1.2.7-52fbf53-b30666d-1003a32",
-  "last_asset": "THLanguage_Bedrock_Effect_Text_Fix-v1.2.7-src-52fbf53-map-b30666d.mcpack",
-  "last_build_utc": "2026-10-31T20:44:32+00:00"
+  "last_release_tag": "effect-text-fix-v1.2.7-a54e923-b30666d-1003a32",
+  "last_asset": "THLanguage_Bedrock_Effect_Text_Fix-v1.2.7-src-a54e923-map-b30666d.mcpack",
+  "last_build_utc": "2026-11-16T13:09:39+00:00"
 }
