@@ -3,8 +3,9 @@
 """Check MineGarp upstream, apply the custom mapping and prepare a .mcpack.
 
 This script is designed for GitHub Actions. It downloads upstream only when the
-upstream commit or the local mapping/build logic changes. It never edits the
-repository's checked-in THLanguage_RP folder; all work happens under .work/.
+upstream commit or the local mapping/build logic changes. All build work happens
+under .work/, and after validation succeeds the patched pack is synced to the
+repository's THLanguage_RP folder.
 """
 from __future__ import annotations
 
@@ -82,7 +83,7 @@ def write_json(path: Path, value: Any) -> None:
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def request_json(url: str) -> dict[str, Any]:
+def request_json_any(url: str) -> Any:
     headers = {
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
@@ -94,12 +95,16 @@ def request_json(url: str) -> dict[str, Any]:
     request = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
-            value = json.loads(response.read().decode("utf-8"))
+            return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read(500).decode("utf-8", errors="replace")
         raise RuntimeError(f"GitHub API returned HTTP {exc.code}: {detail}") from exc
     except (urllib.error.URLError, TimeoutError) as exc:
         raise RuntimeError(f"Could not contact GitHub API: {exc}") from exc
+
+
+def request_json(url: str) -> dict[str, Any]:
+    value = request_json_any(url)
     if not isinstance(value, dict):
         raise ValueError("Unexpected GitHub API response")
     return value
@@ -361,6 +366,207 @@ def verify_only_expected_pack_changes(source_dir: Path, built_dir: Path) -> list
     return changed
 
 
+def fetch_upstream_release(version_string: str, commit_sha: str) -> dict[str, Any] | None:
+    """Fetch matching GitHub Release metadata from upstream (best-effort)."""
+    url = f"https://api.github.com/repos/{UPSTREAM_REPO}/releases?per_page=15"
+    try:
+        releases = request_json_any(url)
+    except (RuntimeError, ValueError, OSError):
+        return None
+    if not isinstance(releases, list):
+        return None
+
+    candidate_tags = {version_string, f"v{version_string}"}
+    matched = None
+    for release in releases:
+        if not isinstance(release, dict) or release.get("draft"):
+            continue
+        tag = str(release.get("tag_name") or "")
+        if tag in candidate_tags:
+            matched = release
+            break
+    if matched is None:
+        for release in releases:
+            if not isinstance(release, dict) or release.get("draft"):
+                continue
+            name = str(release.get("name") or "")
+            target = str(release.get("target_commitish") or "")
+            if version_string in name or (commit_sha and target == commit_sha):
+                matched = release
+                break
+    if matched is None:
+        return None
+
+    body = str(matched.get("body") or "").strip()
+    return {
+        "tag_name": str(matched.get("tag_name") or version_string),
+        "name": str(matched.get("name") or ""),
+        "html_url": str(matched.get("html_url") or f"https://github.com/{UPSTREAM_REPO}/releases"),
+        "body": body,
+    }
+
+
+def fetch_upstream_compare(previous_commit: str | None, current_commit: str) -> dict[str, Any] | None:
+    """Fetch commit and changed-file summary between previous and current upstream commits."""
+    if not previous_commit or previous_commit == current_commit:
+        return None
+    url = f"https://api.github.com/repos/{UPSTREAM_REPO}/compare/{previous_commit}...{current_commit}"
+    try:
+        data = request_json(url)
+    except (RuntimeError, ValueError, OSError):
+        return None
+
+    commits: list[dict[str, str]] = []
+    for item in data.get("commits", []) or []:
+        if not isinstance(item, dict):
+            continue
+        sha = str(item.get("sha") or "")
+        commit_obj = item.get("commit") if isinstance(item.get("commit"), dict) else {}
+        message = str(commit_obj.get("message") or "").splitlines()[0][:160]
+        author_obj = commit_obj.get("author") if isinstance(commit_obj.get("author"), dict) else {}
+        author = str(author_obj.get("name") or "")
+        commits.append({
+            "sha": sha[:7],
+            "message": message,
+            "author": author,
+            "url": str(item.get("html_url") or ""),
+        })
+
+    pack_prefix = f"{PACK_FOLDER}/"
+    files: list[dict[str, str]] = []
+    for item in data.get("files", []) or []:
+        if not isinstance(item, dict):
+            continue
+        filename = str(item.get("filename") or "")
+        if not filename.startswith(pack_prefix):
+            continue
+        files.append({
+            "path": filename[len(pack_prefix):],
+            "status": str(item.get("status") or "modified"),
+        })
+
+    return {
+        "html_url": str(data.get("html_url") or ""),
+        "commits": commits,
+        "files": files,
+    }
+
+
+def parse_lang_entries(lang_path: Path) -> dict[str, str]:
+    entries: dict[str, str] = {}
+    if not lang_path.is_file():
+        return entries
+    text = lang_path.read_text(encoding="utf-8-sig")
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in raw_line:
+            continue
+        key, value = raw_line.split("=", 1)
+        if key:
+            entries[key] = value
+    return entries
+
+
+def summarize_lang_changes(old_lang: Path, new_lang: Path) -> dict[str, int] | None:
+    if not old_lang.is_file() or not new_lang.is_file():
+        return None
+    old_entries = parse_lang_entries(old_lang)
+    new_entries = parse_lang_entries(new_lang)
+    added = sum(1 for key in new_entries if key not in old_entries)
+    removed = sum(1 for key in old_entries if key not in new_entries)
+    modified = sum(1 for key in new_entries if key in old_entries and new_entries[key] != old_entries[key])
+    return {
+        "added": added,
+        "modified": modified,
+        "removed": removed,
+    }
+
+
+def build_upstream_changelog_lines(
+    upstream: dict[str, Any],
+    release_info: dict[str, Any] | None,
+    compare_info: dict[str, Any] | None,
+    lang_diff: dict[str, int] | None,
+) -> list[str]:
+    lines = ["### 📦 รายละเอียดการอัปเดตจากต้นฉบับ"]
+    has_details = False
+
+    if release_info:
+        has_details = True
+        tag = release_info["tag_name"]
+        url = release_info["html_url"]
+        lines.append(f"- **Release ต้นฉบับ:** [{tag}]({url})")
+        if release_info["body"]:
+            lines.append("")
+            for body_line in release_info["body"].splitlines():
+                lines.append(f"> {body_line}" if body_line.strip() else ">")
+            lines.append("")
+
+    if compare_info:
+        commits = compare_info.get("commits") or []
+        files = compare_info.get("files") or []
+        compare_url = compare_info.get("html_url") or ""
+        if commits:
+            has_details = True
+            header = f"- **Commit ที่อัปเดต ({len(commits)} รายการ)**"
+            if compare_url:
+                header += f" ([เปรียบเทียบการเปลี่ยนแปลง]({compare_url}))"
+            lines.append(header + ":")
+            for commit in commits[:10]:
+                sha = commit["sha"]
+                msg = commit["message"]
+                author = f" ({commit['author']})" if commit.get("author") else ""
+                lines.append(f"  - `{sha}` {msg}{author}")
+            if len(commits) > 10:
+                lines.append(f"  - ... และอีก {len(commits) - 10} commit")
+        if files:
+            has_details = True
+            status_labels = {
+                "added": "เพิ่ม",
+                "modified": "แก้ไข",
+                "removed": "ลบ",
+                "renamed": "เปลี่ยนชื่อ",
+            }
+            lines.append(f"- **ไฟล์ใน `THLanguage_RP/` ที่เปลี่ยนแปลง ({len(files)} ไฟล์):**")
+            for file_item in files[:20]:
+                label = status_labels.get(file_item["status"], file_item["status"])
+                lines.append(f"  - [{label}] `{file_item['path']}`")
+            if len(files) > 20:
+                lines.append(f"  - ... และอีก {len(files) - 20} ไฟล์")
+
+    if lang_diff and (lang_diff["added"] or lang_diff["modified"] or lang_diff["removed"]):
+        has_details = True
+        lines.append(
+            "- **สรุปการเปลี่ยนแปลงใน `texts/th_TH.lang`:** "
+            f"เพิ่ม {lang_diff['added']} คีย์, แก้ไข {lang_diff['modified']} คีย์, ลบ {lang_diff['removed']} คีย์"
+        )
+
+    if not has_details:
+        msg = str(upstream.get("message") or "").strip() or "อัปเดตไฟล์จากต้นฉบับ"
+        lines.append(f"- **Commit ล่าสุดจากต้นฉบับ:** `{upstream['sha'][:7]}` {msg}")
+
+    return lines
+
+
+def sync_pack_folder(source_dir: Path, destination_dir: Path) -> bool:
+    """Replace destination_dir with a clean copy of source_dir when contents differ."""
+    if not source_dir.is_dir():
+        raise ValueError(f"Source pack directory does not exist: {source_dir}")
+    if destination_dir.is_dir() and tree_sha256(source_dir) == tree_sha256(destination_dir):
+        print(f"[INFO] {destination_dir.name}/ is already up to date.")
+        return False
+
+    staging_dir = destination_dir.parent / f".{destination_dir.name}.staging"
+    if staging_dir.exists():
+        shutil.rmtree(staging_dir)
+    shutil.copytree(source_dir, staging_dir)
+    if destination_dir.exists():
+        shutil.rmtree(destination_dir)
+    staging_dir.rename(destination_dir)
+    print(f"[INFO] Synced patched Resource Pack to {destination_dir.name}/.")
+    return True
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mapping", type=Path, default=ROOT / "mapping.json")
@@ -383,7 +589,7 @@ def main() -> int:
         has_pack_tree_state = isinstance(previous.get("upstream_pack_git_tree_sha256"), str)
         if same_commit and same_mapping and same_logic and has_pack_tree_state:
             print("[SKIP] Upstream commit, THLanguage_RP files, mapping and build scripts have not changed.")
-            set_output({"should_build": "false", "state_updated": "false"})
+            set_output({"should_build": "false", "state_updated": "false", "pack_updated": "false"})
             return 0
 
         # Compare only the Git subtree for THLanguage_RP. Changes to README.md,
@@ -413,7 +619,7 @@ def main() -> int:
             })
             print(f"[SKIP] Upstream commit changed, but no files inside {PACK_FOLDER}/ changed. No MCPACK or Release will be created.")
             write_json(WORK_DIR / "new-state.json", new_state)
-            set_output({"should_build": "false", "state_updated": "true"})
+            set_output({"should_build": "false", "state_updated": "true", "pack_updated": "false"})
             return 0
 
         WORK_DIR.mkdir(parents=True, exist_ok=True)
@@ -452,7 +658,7 @@ def main() -> int:
         if not should_build:
             print(f"[SKIP] No files inside {PACK_FOLDER}/, mapping or build scripts changed.")
             write_json(WORK_DIR / "new-state.json", new_state)
-            set_output({"should_build": "false", "state_updated": "true"})
+            set_output({"should_build": "false", "state_updated": "true", "pack_updated": "false"})
             return 0
 
         if build_pack_dir.exists():
@@ -485,6 +691,14 @@ def main() -> int:
         build_mcpack(build_pack_dir, asset_path)
         archive_validation = validate_mcpack(asset_path)
 
+        repo_pack_dir = ROOT / PACK_FOLDER
+        lang_diff = summarize_lang_changes(repo_pack_dir / "texts" / "th_TH.lang", build_pack_dir / "texts" / "th_TH.lang")
+        release_info = fetch_upstream_release(version_string, upstream["sha"])
+        compare_info = fetch_upstream_compare(previous.get("upstream_commit"), upstream["sha"])
+        upstream_changelog_lines = build_upstream_changelog_lines(upstream, release_info, compare_info, lang_diff)
+
+        pack_updated = sync_pack_folder(build_pack_dir, repo_pack_dir)
+
         release_tag = f"effect-text-fix-v{version_string}-{upstream_short}-{mapping_short}-{logic_short}"
         release_title = f"THLanguage Bedrock Effect Text Fix v{version_string}"
         missing_list = mapping_report.missing_keys
@@ -502,10 +716,13 @@ def main() -> int:
             f"- **จำนวนบรรทัดที่เปลี่ยนแปลง:** {mapping_report.changed_lines}",
             f"- **Key ใน Mapping ที่ไม่พบในต้นฉบับ:** {len(missing_list)} (ไม่มีการเพิ่มลงในไฟล์ภาษา)",
             "",
+            *upstream_changelog_lines,
+            "",
             "### ✨ สิ่งที่เปลี่ยนแปลง",
             "- ใช้ Mapping ที่กำหนดเองเฉพาะกับ `THLanguage_RP/texts/th_TH.lang` เท่านั้น",
             "- ปรับเฉพาะฟิลด์ `header.version` และ `modules[].version` ใน `manifest.json` เมื่อจำเป็น เพื่อให้ Minecraft ตรวจพบ Resource Pack เวอร์ชันใหม่",
             "- คง UUID ของต้นฉบับและไฟล์ Resource Pack อื่นๆไว้ตามเดิม ยกเว้น `contents.json` ที่สร้างใหม่จากไฟล์จริง",
+            "- อัปเดตไฟล์ในโฟลเดอร์ `THLanguage_RP/` ของ Repo ให้ตรงกับเวอร์ชันที่แพตช์แล้วโดยอัตโนมัติ",
             "",
             f"### 🔍 ผลการตรวจสอบ\n- จำนวนไฟล์ Resource Pack: {custom_validation['file_count']}\n- จำนวนรายการภายใน MCPACK: {archive_validation['archive_entries']}\n- ความสมบูรณ์ของไฟล์ MCPACK ZIP: ผ่านการตรวจสอบ",
             "",
@@ -563,6 +780,7 @@ def main() -> int:
         set_output({
             "should_build": "true",
             "state_updated": "true",
+            "pack_updated": "true" if pack_updated else "false",
             "asset_path": str(asset_path.relative_to(ROOT)).replace("\\", "/"),
             "asset_name": asset_name,
             "release_tag": release_tag,

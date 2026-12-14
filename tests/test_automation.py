@@ -15,12 +15,16 @@ from build_mcpack import build_mcpack  # noqa: E402
 from check_pack import validate_folder, validate_mcpack  # noqa: E402
 import prepare_build  # noqa: E402
 from prepare_build import (
+    build_upstream_changelog_lines,
     extract_pack_from_archive,
+    fetch_upstream_release,
     get_upstream_pack_tree_hash,
     hash_resource_pack_tree_entries,
     resolve_pack_version,
     generate_contents_json,
     set_manifest_version,
+    summarize_lang_changes,
+    sync_pack_folder,
     verify_only_expected_pack_changes,
 )  # noqa: E402
 
@@ -249,6 +253,67 @@ class PackTests(unittest.TestCase):
                 json.loads(original_contents.decode("utf-8"))["content"],
             )
 
+
+    def test_sync_pack_folder_replaces_and_removes_stale_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            built = root / "build-pack"
+            repo_pack = root / "THLanguage_RP"
+            built.mkdir()
+            repo_pack.mkdir()
+            self.create_pack(built)
+            self.create_pack(repo_pack)
+            stale_file = repo_pack / "stale.txt"
+            stale_file.write_text("old", encoding="utf-8")
+            (built / "texts" / "th_TH.lang").write_text("effect.speed=§c(Speed)§r ความเร็ว\n", encoding="utf-8")
+
+            changed = sync_pack_folder(built, repo_pack)
+            self.assertTrue(changed)
+            self.assertFalse(stale_file.exists())
+            self.assertEqual(
+                (repo_pack / "texts" / "th_TH.lang").read_text(encoding="utf-8"),
+                "effect.speed=§c(Speed)§r ความเร็ว\n",
+            )
+            self.assertFalse(sync_pack_folder(built, repo_pack))
+
+    def test_summarize_lang_changes_counts_added_modified_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old_lang = root / "old.lang"
+            new_lang = root / "new.lang"
+            old_lang.write_text("# comment\na=1\nb=2\nc=3\n", encoding="utf-8")
+            new_lang.write_text("# comment\na=1\nb=22\nd=4\n", encoding="utf-8")
+            diff = summarize_lang_changes(old_lang, new_lang)
+            self.assertEqual(diff, {"added": 1, "modified": 1, "removed": 1})
+
+    def test_fetch_upstream_release_and_changelog_formatting(self):
+        releases_payload = [
+            {
+                "tag_name": "1.2.8",
+                "name": "THLanguage Bedrock v1.2.8",
+                "html_url": "https://github.com/MineGarp/THLanguage_Bedrock/releases/tag/1.2.8",
+                "draft": False,
+                "body": "## What's Changed\n* Font Update by @NotSud555 in #34",
+            }
+        ]
+        with patch.object(prepare_build, "request_json_any", return_value=releases_payload):
+            release_info = fetch_upstream_release("1.2.8", "b3a886f")
+        self.assertIsNotNone(release_info)
+        lines = build_upstream_changelog_lines(
+            {"sha": "b3a886ff4b9852", "message": "Update"},
+            release_info,
+            {
+                "html_url": "https://github.com/MineGarp/THLanguage_Bedrock/compare/aaa...bbb",
+                "commits": [{"sha": "b3a886f", "message": "Update to 26.70", "author": "BuslnwTH", "url": ""}],
+                "files": [{"path": "texts/th_TH.lang", "status": "modified"}],
+            },
+            {"added": 5, "modified": 2, "removed": 0},
+        )
+        rendered = "\n".join(lines)
+        self.assertIn("Font Update by @NotSud555 in #34", rendered)
+        self.assertIn("Update to 26.70", rendered)
+        self.assertIn("[แก้ไข] `texts/th_TH.lang`", rendered)
+        self.assertIn("เพิ่ม 5 คีย์, แก้ไข 2 คีย์, ลบ 0 คีย์", rendered)
 
 if __name__ == "__main__":
     unittest.main()

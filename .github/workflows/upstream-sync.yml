@@ -77,18 +77,20 @@ jobs:
               --notes-file "$NOTES_PATH"
           fi
 
-      - name: Save processed upstream state
-        if: steps.prepare.outputs.state_updated == 'true'
+      - name: Save processed upstream state and THLanguage_RP
+        if: steps.prepare.outputs.state_updated == 'true' || steps.prepare.outputs.pack_updated == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp .work/new-state.json upstream-state.json
+          if [ -f .work/new-state.json ]; then
+            cp .work/new-state.json upstream-state.json
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add upstream-state.json
+          git add -A THLanguage_RP upstream-state.json
           if git diff --cached --quiet; then
-            echo "Upstream state is already current."
+            echo "Upstream state and THLanguage_RP are already current."
             exit 0
           fi
-          git commit -m "chore: update upstream build state [skip ci]"
+          git commit -m "chore: sync THLanguage_RP and upstream state [skip ci]"
           git push origin "HEAD:${GITHUB_REF_NAME}"

@@ -21,8 +21,11 @@ This repository overlay adds a scheduled GitHub Actions workflow for the fork
   (`header.version` and each `modules[].version`). UUIDs remain unchanged.
 - Regenerates `contents.json` in the temporary build copy from the files that
   actually exist under the Resource Pack root, including nested Subpacks. Paths
-  are relative to the Resource Pack root. The checked-in `THLanguage_RP/` and
-  extracted upstream copy are not modified.
+  are relative to the Resource Pack root. After validation and packaging succeed,
+  the patched build copy is synced back to `THLanguage_RP/` in the repository.
+- Fetches upstream GitHub Release notes, commit comparisons, and changed file
+  lists from `MineGarp/THLanguage_Bedrock` to include in the generated Release
+  notes.
 - Does not generate `en_GB.lang` or `en_US.lang`, and does not rewrite
   `languages.json` or `language_names.json`.
 - Validates the Resource Pack and the resulting `.mcpack` before publishing.
@@ -104,8 +107,9 @@ python scripts/build_mcpack.py THLanguage_RP dist/THLanguage_Bedrock_Effect_Text
 python scripts/check_pack.py --mcpack dist/THLanguage_Bedrock_Effect_Text_Fix.mcpack
 ```
 
-The local updater edits the chosen language file. The GitHub workflow does not
-edit the checked-in upstream pack folder; it works on a temporary copy.
+The local updater edits the chosen language file. In GitHub Actions, all build
+and validation steps run in a temporary `.work/` copy first, and `THLanguage_RP/`
+is synced only after the `.mcpack` passes validation.
 
 ## Attribution and license
 
