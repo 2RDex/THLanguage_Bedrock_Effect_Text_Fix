@@ -1,34 +1,34 @@
 {
   "content": [
     {
+      "path": "contents.json"
+    },
+    {
+      "path": "font/ImNotSusTen.ttf"
+    },
+    {
+      "path": "font/font_metadata.json"
+    },
+    {
       "path": "manifest.json"
     },
     {
       "path": "pack_icon.png"
     },
     {
-      "path": "contents.json"
+      "path": "subpacks/NotoSans/font/default8.png"
     },
     {
-      "path": "font/font_metadata.json"
+      "path": "subpacks/NotoSans/font/glyph_00.png"
     },
     {
-      "path": "font/Minecraft_TenTH_V2.ttf"
-    },
-    {
-      "path": "subpacks/font/default8.png"
-    },
-    {
-      "path": "subpacks/font/glyph_00.png"
-    },
-    {
-      "path": "subpacks/font/glyph_0E.png"
-    },
-    {
-      "path": "texts/languages.json"
+      "path": "subpacks/NotoSans/font/glyph_0E.png"
     },
     {
       "path": "texts/language_names.json"
+    },
+    {
+      "path": "texts/languages.json"
     },
     {
       "path": "texts/th_TH.lang"
